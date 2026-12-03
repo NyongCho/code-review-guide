@@ -9,8 +9,9 @@ from pathlib import Path
 from runtime.review_guide.github import (GitHub, input_digest, run_key, verify_current, verify_entry,
                                         resolve_approval, publish_result, verify_archive)
 from runtime.review_guide.contracts import ValidationError, digest
-from runtime.review_guide.lifecycle import initial_state
-from tests.fixtures import sample_config, sample_run
+from runtime.review_guide.lifecycle import advance, initial_state
+from runtime.review_guide.pipeline import event
+from tests.fixtures import output, sample_config, sample_run
 
 
 def pr():
@@ -24,6 +25,7 @@ class Fake:
     def __init__(self):
         self.pr = pr()
         self.comments, self.checks = [], []
+        self.approval_runs = []
         self.requests = []
         self.approval = {'id': 17, 'event': 'workflow_dispatch', 'path': '.github/workflows/review-approve.yml',
                          'head_sha': 'a'*40, 'head_branch': 'main', 'conclusion': 'success',
@@ -35,7 +37,7 @@ class Fake:
         if '/pulls/1' in path: return copy.deepcopy(self.pr)
         if '/branches/main/protection' in path:return {'required_status_checks':{'strict':True,'checks':[{'context':'review-guide/'+name,'app_id':4242} for name in ('ci','human')]},'enforce_admins':{'enabled':True}}
         if '/commits/' in path and 'check-runs' not in path:return {'sha':self.pr['head']['sha'],'commit':{'message':'Count every item; preserve duplicates'}}
-        if '/actions/workflows/' in path: return {'workflow_runs': []}
+        if '/actions/workflows/' in path: return {'workflow_runs': self.approval_runs}
         if '/permission' in path: return {'permission': 'admin'}
         if path.endswith('/runs/17'): return self.approval
         if '/runs/17/jobs?' in path: return {'jobs': [self.job], 'total_count': 1}
@@ -108,6 +110,24 @@ class GitHubTests(unittest.TestCase):
         self.assertIn('incomplete', self.fake.comments[0]['body'])
         self.fake.pr['head']['sha'] = '0'*40
         self.assertEqual(publish_result(state, sample_config(), self.api, self.publisher)['reason'], 'stale_head')
+
+    def test_high_risk_from_final_verifier_requires_scoped_human_approval(self):
+        cfg = sample_config()
+        state = initial_state(self.run | {'changed_paths': ['src/total.py']}, cfg)
+        state = advance(state, event(state, 'tests_result', passed=True), cfg)
+        for role, risk in [('bugs', 'low'), ('security', 'low'), ('verify', 'high')]:
+            review = event(state, 'model_result', role=role, result=output() | {'risk': risk})
+            state = advance(state, review, cfg)
+        self.assertEqual(state['status'], 'verified')
+
+        result = publish_result(state, cfg, self.api, self.publisher)
+        self.assertEqual(result['checks']['human'], 'failure')
+
+        binding = {key: state[key] for key in ('repository', 'base_sha', 'head_sha', 'input_digest', 'policy_sha')}
+        self.fake.job['name'] = 'approve-' + digest(binding | {'kind': 'human-review'})
+        self.fake.approval_runs.append(self.fake.approval)
+        result = publish_result(state, cfg, self.api, self.publisher)
+        self.assertEqual(result['checks']['human'], 'success')
 
     def test_worker_cannot_forge_approval(self):
         expected = {'head_sha': 'b'*40}

@@ -113,9 +113,14 @@ def advance(state: Json, event: Json, config: Json) -> Json:
             return _correct_fix_format(result, cfg, "Return one complete file edit per path using the output schema.")
         return _finish(result, "failed", "invalid model output")
     result["history"].append({"round": result["round"], "role": role, "head_sha": result["head_sha"], "result": model})
+    completed = model["status"] in {"verified", "findings"}
+    # An unfinished review can raise risk, but cannot establish a low-risk assessment.
+    if role in {"bugs", "security", "verify"} and (completed or model["risk"] != "low"):
+        risk = classify_risk(result.get("changed_paths", []), model["risk"], cfg)["risk"]
+        result["risk"] = max((risk, result.get("risk", "low")), key={"low": 0, "medium": 1, "high": 2}.get)
     if role == "fix" and model["status"] == "failed" and model["summary"] in {EMPTY_FINDINGS_ERROR, "invalid model output"}:
         return _correct_fix_format(result, cfg, "Return complete file edits with status verified and empty findings and dispositions when proposing a fix.")
-    if model["status"] in {"incomplete", "failed", "needs_human"}:
+    if not completed:
         return _finish(result, model["status"], raw.get("reason", model["summary"]))
     if role in {"bugs", "security"}:
         prior = {item["id"]: item for items in [result["open_findings"], *result["candidates"].values()] for item in items}
@@ -132,8 +137,6 @@ def advance(state: Json, event: Json, config: Json) -> Json:
             findings.append(item)
         model["findings"] = findings
         result["candidates"][role] = model["findings"]
-        risk = classify_risk(result.get("changed_paths", []), model["risk"], cfg)["risk"]
-        result["risk"] = max((risk, result.get("risk", "low")), key={"low": 0, "medium": 1, "high": 2}.get)
         return _budget(_next(result, "security" if role == "bugs" else "verify"), cfg)
     if role == "fix":
         if not model.get("edits"):
