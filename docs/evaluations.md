@@ -70,3 +70,14 @@ judge 명령 역시 운영자 TTY 확인을 요구한다. 확인한 실행+판�
 비교 결과는 탐지, verifier 유지, 최종 지적, 중요/일반 누락, 오탐/보류, 완료율, 시간, 관측 사용량을 분리한다. v1 최종 지적은 verifier 결과다. 누락·중복·알 수 없는 trial·입력/도구/규칙/rubric 불일치·미완료·보류는 전체 hold다. 중요 누락 하나, 기존 대비 탐지/최종 결과 감소, 최종 오탐 증가도 hold다. 사용량이 없으면 unknown이며 0으로 채우지 않는다.
 
 통과해도 `eligible_for_human_review`까지다. 사람이 비교 결과와 비용/격리 증거를 확인한 후 별도 설정 변경으로 승격한다. 정상/버그 한 쌍과 몇 번의 실행은 광범위한 모델 동등성의 증거가 아니다. maintain 스킬은 반복 지적을 회귀 테스트/린트, 규칙 변경안, 사례 후보로 제안하고 승인 전에 정책이나 정답을 바꾸지 않는다.
+
+## 원격 평가에 사용할 후보 (2026-12-04)
+
+공개 샘플의 원본 Actions artifact 두 개에서 `candidate/`를 보존했다. 다운로드한 ZIP의 SHA-256을 GitHub가 기록한 digest와 대조하고, 각 후보의 입력 파일 47개와 전체 입력 digest를 검증했다. 버그 후보는 자동 수정 직전 커밋에서 가져왔다.
+
+| 후보 | 리뷰한 head | 입력 digest (SHA-256) | 원본 실행과 artifact |
+| --- | --- | --- | --- |
+| 정상 후보 · 샘플 #25 | `d194563` | `acf7a081a451e23b2982e8b6ef4886cdf411554a1a03067383e469ef8e4fbb05` | [44661410794, 시도 2](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44661410794/attempts/2) · `44661410794-2-collect_2` |
+| 음수 금액 누락 후보 · 샘플 #22 | `bfe2959` | `b83dc13f9822c79f9bd1effc7975562e339988c38a08088ea45063d2ff21c749` | [45132954087, 시도 1](https://github.com/NyongCho/code-review-guide-sample/actions/runs/45132954087/attempts/1) · `45132954087-1-collect_2` |
+
+두 후보 모두 `candidate` 상태여서 평가 작업 공간 생성 단계에서 거절됐다. 로컬 합성 비교에서는 8개 중 1개를 빼면 완료율 7/8과 `hold`, 중요 지적 1개를 놓친 경우에도 `hold`를 확인했다. 두 후보를 사용한 원격 trial은 아직 0회다. 운영자가 정답·중요도와 holdout 사용을 확정하고 모드별 기존·후보 설정을 정하면 API 8회, 구독 8회를 실행해 실제 사용량과 서명한 판정을 기록한다. [원격 평가 이슈 #10](https://github.com/NyongCho/code-review-guide/issues/10)
