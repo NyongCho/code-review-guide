@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from runtime.review_guide.lifecycle import initial_state, advance, required_checks
+from runtime.review_guide.policy import classify_risk
 from runtime.review_guide.contracts import ValidationError, validate_config
 from tests.fixtures import sample_config, sample_run, output, finding, file_proposal
 from tests.git_fixture import patch_file
@@ -208,6 +209,29 @@ class LifecycleTests(unittest.TestCase):
         self.event('model_result', role='bugs', result=output() | {'risk':'high'})
         self.event('model_result', role='security', result=output() | {'risk':'low'})
         self.assertEqual(self.state['risk'], 'high')
+
+    def test_final_review_preserves_the_highest_risk(self):
+        cases = [
+            # changed path, first review risk, final review risk, final status, expected risk
+            ('src/total.py', 'low', 'low', 'verified', 'low'),
+            ('src/total.py', 'low', 'unknown', 'verified', 'medium'),
+            ('src/total.py', 'high', 'low', 'verified', 'high'),
+            ('auth/access.py', 'low', 'low', 'verified', 'high'),
+            ('src/total.py', 'low', 'high', 'needs_human', 'high'),
+        ]
+        for path, first_risk, final_risk, status, expected in cases:
+            with self.subTest(path=path, first_risk=first_risk, final_risk=final_risk, status=status):
+                self.state = initial_state(sample_run() | {'changed_paths': [path]}, self.cfg)
+                self.event('tests_result', passed=True)
+                self.event('model_result', role='bugs', result=output() | {'risk': first_risk})
+                self.event('model_result', role='security', result=output() | {'risk': 'low'})
+                self.event('model_result', role='verify', result=output() | {'risk': final_risk, 'status': status})
+                self.assertEqual(self.state['status'], status)
+                self.assertEqual(self.state['risk'], expected)
+
+    def test_unfinished_first_review_cannot_establish_low_risk(self):
+        self.event('model_result', role='bugs', result=output() | {'status': 'incomplete', 'risk': 'low'})
+        self.assertTrue(classify_risk([], self.state.get('risk'), self.cfg)['human_required'])
 
     def test_duplicate_verifier_dispositions_do_not_silently_close_finding(self):
         self.event('model_result', role='bugs', result=output([finding()]))
