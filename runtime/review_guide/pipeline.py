@@ -16,6 +16,8 @@ from .contracts import Json, digest, require, validate_config
 from .codex import build_request, run_codex, normalize_action
 from .github import GitHub, get_pr, input_digest, verify_entry, verify_current, publish_result, publish_patch, begin_checks, verify_merge_gate
 from .lifecycle import initial_state, advance
+from .policy import is_test_path
+from .regression import DISCOVERY_COMMANDS, DISCOVERY_OBSERVER, requested_regression_test
 from .workspace import prepare_workspace
 from .workflows import PYTHON_IMAGE, selected_result
 
@@ -46,7 +48,8 @@ def inspect_state(state: Json, config: Json, tests: Json | None, api: GitHub) ->
     if state['tested_head'] != state['head_sha']:
         if not tests or tests.get('head_sha') != state['head_sha']:
             return stop(state, 'incomplete', 'current-head test evidence missing')
-        state = advance(state, event(state, 'tests_result', passed=tests.get('status') == 'passed'), cfg)
+        state = advance(state, event(state, 'tests_result', passed=tests.get('status') == 'passed',
+                                     regression_test=tests.get('regression_test')), cfg)
     if state['terminal']:
         return state
     if cfg.get('entry_isolation', {}).get('status') != 'verified' or cfg['isolation'].get('status') != 'verified':
@@ -98,6 +101,55 @@ def test_command(source: Path, command: list[str], name: str) -> list[str]:
             '--workdir=/project', '--env=PYTHONDONTWRITEBYTECODE=1', PYTHON_IMAGE, *command]
 
 
+def isolated_test(source, argv, deadline, observe_path=None):
+    remaining = (deadline - datetime.now(timezone.utc)).total_seconds()
+    if remaining <= 0:
+        return None, False
+    name = 'review-tests-' + uuid.uuid4().hex
+    marker = uuid.uuid4().hex if observe_path else None
+    if marker:
+        argv = [argv[0], '-c', DISCOVERY_OBSERVER, observe_path, marker, *argv[3:]]
+    def output_limit():
+        import resource
+        resource.setrlimit(resource.RLIMIT_FSIZE, (2_000_000, 2_000_000))
+    try:
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            proc = subprocess.run(test_command(source, argv, name), stdout=stdout, stderr=stderr,
+                                  timeout=min(600, remaining), preexec_fn=output_limit)
+            if marker and proc.returncode == 0:
+                stdout.seek(0)
+                return 0, any(line.rstrip(b'\r\n') == marker.encode() for line in stdout)
+            return proc.returncode, False
+    except subprocess.TimeoutExpired:
+        return None, False
+    finally:
+        subprocess.run(['docker', 'rm', '-f', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+
+
+def regression_evidence(state, cfg, source, path):
+    proof = {'head_sha': state['head_sha'], 'path': path, 'passed': False}
+    manifest = read(source.parent/'input-manifest.json')
+    if (manifest['base_sha'], manifest['head_sha']) != (state['base_sha'], state['head_sha']):
+        return proof | {'reason': 'test snapshot does not match the reviewed Git tree'}
+    added = manifest.get('added_paths')
+    if added is None:
+        return proof | {'reason': 'missing added-file inventory for the current Git tree'}
+    if not path:
+        if not any(is_test_path(name) for name in added):
+            return proof | {'reason': 'no new test file recognized in the reviewed Git tree'}
+        return proof | {'reason': 'identify which newly added test covers the requested behavior'}
+    if path not in added:
+        return proof | {'reason': 'file is missing or already existed at the PR base'}
+    test_file = source/path
+    if not test_file.is_file() or hashlib.sha256(test_file.read_bytes()).hexdigest() != manifest['files'].get('source/' + path):
+        return proof | {'reason': 'test file does not match the Git snapshot'}
+    if not any(argv in DISCOVERY_COMMANDS for argv in cfg['test_commands']):
+        return proof | {'reason': 'project test commands do not declare supported unittest discovery'}
+    if (source/'unittest.py').exists() or (source/'unittest').exists():
+        return proof | {'reason': 'project supplies its own unittest module; confirm execution manually'}
+    return proof
+
+
 def run_tests(state, cfg, source):
     if state['terminal'] or state['tested_head'] == state['head_sha']:
         return {'status': 'skipped', 'head_sha': state['head_sha']}
@@ -108,26 +160,24 @@ def run_tests(state, cfg, source):
     if remaining <= 0:
         return {'status': 'incomplete', 'head_sha': state['head_sha']}
     subprocess.run(['docker', 'pull', PYTHON_IMAGE], check=True, capture_output=True, timeout=min(remaining, 120))
+    requirement = requested_regression_test(state)
+    proof = regression_evidence(state, cfg, source, requirement.path) if requirement else None
     for argv in cfg['test_commands']:
-        name = 'review-tests-' + uuid.uuid4().hex
-        remaining = (deadline - datetime.now(timezone.utc)).total_seconds()
-        if remaining <= 0:
-            return {'status': 'incomplete', 'head_sha': state['head_sha']}
-        def output_limit():
-            import resource
-            resource.setrlimit(resource.RLIMIT_FSIZE, (2_000_000, 2_000_000))
-        try:
-            with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-                proc = subprocess.run(test_command(source, argv, name), stdout=stdout, stderr=stderr,
-                                      timeout=min(600, remaining), preexec_fn=output_limit)
-                evidence.append({'command': argv, 'exit_code': proc.returncode})
-                if proc.returncode:
-                    return {'status': 'failed', 'head_sha': state['head_sha'], 'commands': evidence}
-        except subprocess.TimeoutExpired:
+        observe = proof and 'reason' not in proof and not proof['passed'] and argv in DISCOVERY_COMMANDS
+        code, witnessed = isolated_test(source, argv, deadline, proof['path'] if observe else None)
+        if witnessed:
+            proof['passed'] = True
+        if code is None:
             return {'status': 'incomplete', 'head_sha': state['head_sha'], 'commands': evidence}
-        finally:
-            subprocess.run(['docker', 'rm', '-f', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-    return {'status': 'passed', 'head_sha': state['head_sha'], 'commands': evidence}
+        evidence.append({'command': argv, 'exit_code': code})
+        if code:
+            return {'status': 'failed', 'head_sha': state['head_sha'], 'commands': evidence}
+    result = {'status': 'passed', 'head_sha': state['head_sha'], 'commands': evidence}
+    if proof:
+        if not proof['passed']:
+            proof.setdefault('reason', 'no successful test case from this file was confirmed by unittest discovery')
+        result['regression_test'] = proof
+    return result
 
 
 def read(path):
