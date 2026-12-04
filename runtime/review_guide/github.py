@@ -124,37 +124,51 @@ def verify_merge_gate(config: Json, publisher: GitHub) -> None:
     require(required.issubset(bound), 'required checks must be bound to the dedicated publisher App')
 
 
-def _write_checks(run: Json, config: Json, publisher: GitHub, checks: Json, summary: str,
-                  pending=False, existing_only=False) -> None:
+def _write_checks(run: Json, config: Json, publisher: GitHub, checks: Json | None, title: str,
+                  summary: str, *, existing_only=False) -> None:
     app_id = config.get('check_publisher_app_id')
     require(type(app_id) is int and app_id > 0 and app_id != 15368, 'dedicated check publisher App required')
-    root, key = route(run['repository']), run_key(run)
-    runs = publisher.collection(f'{root}/commits/{run["head_sha"]}/check-runs', 'check_runs')
-    for name in ('ai','ci','human'):
-        external = key + ':' + run.get('execution_id','local') + ':' + name
-        existing = next((c for c in runs if c.get('external_id') == external and c.get('app',{}).get('id') == app_id),None)
-        if existing_only and existing is None:continue
-        data = {'name':'review-guide/'+name,'head_sha':run['head_sha'],
-                'status':'in_progress' if pending else 'completed', 'external_id':external,
-                'output':{'title':'Review pending' if pending else run['status'],'summary':summary}}
-        if not pending:
+    root, head = route(run['repository']), run['head_sha']
+    # CI supplies the workflow run ID and attempt. Local callers use their policy binding.
+    execution = run.get('execution_id') or digest({k: run[k] for k in ('base_sha', 'policy_sha', 'config_digest')})
+    runs = publisher.collection(f'{root}/commits/{head}/check-runs?filter=all&app_id={app_id}', 'check_runs')
+    for name in ('ai', 'ci', 'human'):
+        context = 'review-guide/' + name
+        external = f'review-guide:{run["pr"]}:{head}:{execution}:{name}'
+        existing = next((c for c in runs if c.get('external_id') == external and c.get('name') == context
+                         and c.get('head_sha') == head and c.get('app', {}).get('id') == app_id), None)
+        if existing_only and existing is None:
+            continue
+        data = {'name': context, 'external_id': external, 'output': {'title': title, 'summary': summary},
+                'status': 'in_progress' if checks is None else 'completed'}
+        if checks is not None:
             data['conclusion'] = checks[name]
-        written = publisher.call('PATCH' if existing else 'POST',
-                  f'{root}/check-runs/{existing["id"]}' if existing else f'{root}/check-runs',data)
+        if existing:
+            written = publisher.call('PATCH', f'{root}/check-runs/{existing["id"]}', data)
+        else:
+            written = publisher.call('POST', f'{root}/check-runs', data | {'head_sha': head})
         require(written.get('app',{}).get('id') == app_id, 'check was not written by the configured publisher App')
 
 
 def begin_checks(run: Json, config: Json, publisher: GitHub) -> None:
-    _write_checks(run,config,publisher,{},'Trusted review is running for this commit.',pending=True)
+    _write_checks(run, config, publisher, None, 'Review pending', 'Trusted review is running for this commit.')
+
+
+def _cancel_checks(run: Json, config: Json, publisher: GitHub, reason: str) -> None:
+    _write_checks(run, config, publisher, dict.fromkeys(('ai', 'ci', 'human'), 'cancelled'),
+                  'Review superseded', reason, existing_only=True)
 
 
 def publish_result(run: Json, config: Json, api: GitHub, publisher: GitHub) -> Json:
+    # Only entry opens pending checks. The first model event records that head before any repair.
+    entry_head = run['history'][0]['head_sha'] if run.get('history') else run['head_sha']
+    if entry_head != run['head_sha']:
+        _cancel_checks(run | {'head_sha': entry_head}, config, publisher,
+                       'Superseded by repaired head ' + run['head_sha'])
     current = get_pr(run['repository'], run['pr'], api=api)
     freshness = verify_current(run, current)
     if freshness['status'] != 'verified':
-        if current['head']['sha'] == run['head_sha']:
-            _write_checks(run,config,publisher,{name:'cancelled' for name in ('ai','ci','human')},
-                          'Superseded input: '+freshness['reason'],existing_only=True)
+        _cancel_checks(run, config, publisher, 'Superseded input: ' + freshness['reason'])
         return freshness
     key, root = run_key(run), route(run['repository'])
     run = dict(run)
@@ -184,7 +198,7 @@ def publish_result(run: Json, config: Json, api: GitHub, publisher: GitHub) -> J
         api.call('PATCH', f'{root}/issues/comments/{existing["id"]}', {'body': body})
     else:
         api.call('POST', f'{root}/issues/{run["pr"]}/comments', {'body': body})
-    _write_checks(run,config,publisher,checks,summary)
+    _write_checks(run, config, publisher, checks, run['status'], summary)
     return {'status': 'published', 'key': key, 'checks': checks}
 
 
