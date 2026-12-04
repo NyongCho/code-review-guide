@@ -65,6 +65,42 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(state['terminal'])
         self.assertEqual(state['status'], 'incomplete')
 
+    def test_repaired_head_gets_fresh_results_and_entry_checks_are_closed(self):
+        from runtime.review_guide.github import begin_checks, publish_result
+        from runtime.review_guide.lifecycle import advance
+        from runtime.review_guide.pipeline import event
+        from tests.fixtures import finding
+
+        cfg = self.cfg | {'auto_fix': True}
+        state = initial_state(self.state | {'execution_id': '42-1'}, cfg)
+        original = state['head_sha']
+        begin_checks(state, cfg, self.api)
+        original_ids = [c['id'] for c in self.fake.checks]
+        issue = finding()
+        outcomes = {'self_hosted': 'success', 'api': 'skipped'}
+        state = advance(state, event(state, 'tests_result', passed=True), cfg)
+        confirmed = {'id': issue['id'], 'decision': 'confirmed', 'reason': 'Duplicate items are lost'}
+        for review in (output([issue]), output(), output([issue]) | {'dispositions': [confirmed]}):
+            state = collect_state(state, cfg, outcomes, review, self.api, Path('/unused'))
+
+        repaired = 'f' * 40
+        def push(*args):
+            self.fake.pr['head']['sha'] = repaired
+            return {'status': 'verified', 'head_sha': repaired, 'input_digest': input_digest(self.fake.pr)}
+        with patch('runtime.review_guide.pipeline.publish_patch', side_effect=push):
+            state = collect_state(state, cfg, outcomes, file_proposal(), self.api, Path('/unused'))
+        state = advance(state, event(state, 'tests_result', passed=False), cfg)
+        for _ in range(2):
+            publish_result(state, cfg, self.api, self.api)
+
+        old = [c for c in self.fake.checks if c['head_sha'] == original]
+        self.assertEqual([(c['id'], c['status'], c.get('conclusion')) for c in old],
+                         [(check_id, 'completed', 'cancelled') for check_id in original_ids])
+        current = [c for c in self.fake.checks if c['head_sha'] == repaired]
+        self.assertEqual(len(current), 3)
+        self.assertTrue(all(c['status'] == 'completed' for c in current))
+        self.assertEqual(next(c for c in current if c['name'] == 'review-guide/ci')['conclusion'], 'failure')
+
     def test_unapplicable_patch_can_be_corrected_before_any_remote_write(self):
         from tests.git_fixture import commit_files, init_repo
         from tests.fixtures import finding

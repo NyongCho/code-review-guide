@@ -6,7 +6,8 @@ import unittest
 import zipfile
 from unittest.mock import patch as mock_patch
 from pathlib import Path
-from runtime.review_guide.github import (GitHub, input_digest, run_key, verify_current, verify_entry,
+from urllib.parse import parse_qs, urlsplit
+from runtime.review_guide.github import (GitHub, begin_checks, input_digest, run_key, verify_current, verify_entry,
                                         resolve_approval, publish_result, verify_archive)
 from runtime.review_guide.contracts import ValidationError, digest
 from runtime.review_guide.lifecycle import advance, initial_state
@@ -46,7 +47,16 @@ class Fake:
             obj = {'id': len(self.comments)+1, 'user': {'type': 'Bot', 'login': 'github-actions[bot]'}, **data}; self.comments.append(obj); return obj
         if '/issues/comments/' in path: self.comments[0].update(data); return self.comments[0]
         if path.endswith('/check-runs') or '/check-runs?' in path:
-            if method == 'GET': return {'check_runs': self.checks, 'total_count': len(self.checks)}
+            if method == 'GET':
+                url = urlsplit(path)
+                head = url.path.split('/')[-2]
+                query = parse_qs(url.query)
+                runs = [c for c in self.checks if c['head_sha'] == head]
+                if query.get('filter') != ['all']:
+                    runs = list({(c['app']['id'], c['name']): c for c in runs}.values())
+                size = int(query.get('per_page', [30])[0])
+                start = (int(query.get('page', [1])[0]) - 1) * size
+                return {'check_runs': runs[::-1][start:start + size], 'total_count': len(runs)}
             obj = {'id': len(self.checks)+1, 'app': {'id':4242,'slug': 'review-publisher'}, **data}; self.checks.append(obj); return obj
         if '/check-runs/' in path:
             obj = next(c for c in self.checks if c['id'] == int(path.rsplit('/',1)[1])); obj.update(data); return obj
@@ -110,6 +120,51 @@ class GitHubTests(unittest.TestCase):
         self.assertIn('incomplete', self.fake.comments[0]['body'])
         self.fake.pr['head']['sha'] = '0'*40
         self.assertEqual(publish_result(state, sample_config(), self.api, self.publisher)['reason'], 'stale_head')
+
+    def test_finish_recovers_original_ids_across_roles_attempts_and_pages(self):
+        cfg = sample_config()
+        state = initial_state(self.run | {'execution_id': '42-1'}, cfg)
+        begin_checks(state, cfg, self.publisher)
+        original = {c['name']: c['id'] for c in self.fake.checks}
+        for execution in ('42-2', '43-1'):
+            begin_checks(state | {'execution_id': execution}, cfg, self.publisher)
+        # Older checks with the exact external ID fall behind newer checks on this SHA.
+        target = self.fake.checks[0]
+        self.fake.checks.append(target | {'id': 10, 'app': {'id': 8765}})
+        self.fake.checks.append(target | {'id': 11, 'name': 'other/ai'})
+        for i in range(100):
+            self.fake.checks.append(target | {'id': 12 + i, 'external_id': f'other-{i}'})
+        others = copy.deepcopy(self.fake.checks[3:])
+        final = state | {'role': 'verify', 'round': 2, 'terminal': True, 'status': 'verified',
+                         'tested_head': state['head_sha'], 'ci_status': 'passed', 'risk': 'low'}
+
+        for _ in range(2):
+            publish_result(final, cfg, self.api, self.publisher)
+        self.assertEqual(self.fake.checks[3:], others)
+        self.assertEqual({c['name']: (c['id'], c['status'], c['conclusion']) for c in self.fake.checks[:3]},
+                         {name: (check_id, 'completed', 'neutral' if name == 'review-guide/ai' else 'success')
+                          for name, check_id in original.items()})
+
+        self.fake.pr['base']['sha'] = 'c' * 40
+        result = publish_result(final, cfg, self.api, self.publisher)
+        self.assertEqual(result['reason'], 'stale_input')
+        self.assertTrue(all(c['conclusion'] == 'cancelled' for c in self.fake.checks[:3]))
+        self.assertEqual(self.fake.checks[3:], others)
+
+    def test_external_head_change_cancels_only_the_superseded_checks(self):
+        cfg = sample_config()
+        state = initial_state(self.run | {'execution_id': '42-1'}, cfg)
+        begin_checks(state, cfg, self.publisher)
+        self.fake.pr['head']['sha'] = 'c' * 40
+        newer = state | {'execution_id': '43-1', 'head_sha': self.fake.pr['head']['sha'],
+                         'input_digest': input_digest(self.fake.pr)}
+        begin_checks(newer, cfg, self.publisher)
+        newer_checks = copy.deepcopy(self.fake.checks[3:])
+        result = publish_result(state | {'role': 'security'}, cfg, self.api, self.publisher)
+        self.assertEqual(result['reason'], 'stale_head')
+        self.assertEqual([(c['status'], c.get('conclusion')) for c in self.fake.checks[:3]],
+                         [('completed', 'cancelled')] * 3)
+        self.assertEqual(self.fake.checks[3:], newer_checks)
 
     def test_high_risk_from_final_verifier_requires_scoped_human_approval(self):
         cfg = sample_config()
