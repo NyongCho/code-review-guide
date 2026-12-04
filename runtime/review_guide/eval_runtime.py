@@ -87,7 +87,7 @@ def run_trial(bundle: Json, workspace: Path, executable: Path) -> Json:
 def ci_eval_main(operation, repo, cfg, api):
     import os
     import shutil
-    from .contracts import relative_path
+    from .contracts import relative_path, text
     from .codex import normalize_action
     from .pipeline import prepare_api_home, read, write
     if operation=='eval-entry':
@@ -102,10 +102,13 @@ def ci_eval_main(operation, repo, cfg, api):
         if cfg['mode']=='api':
             require(selected['api_budget']['approved_usd']<=cfg['api_budget']['approved_usd']
                     and selected['api_budget']['max_calls']<=cfg['api_budget']['max_calls'], 'trial exceeds approved budget')
-        metadata = api.call('GET', f'/repos/{cfg["repository"]}/actions/runs/{int(os.environ["GITHUB_RUN_ID"])}')
+        run_id = int(os.environ['GITHUB_RUN_ID'])
+        attempt = int(os.environ['GITHUB_RUN_ATTEMPT'])
+        metadata = api.call('GET', f'/repos/{cfg["repository"]}/actions/runs/{run_id}/attempts/{attempt}')
         require(metadata['actor']['type']=='User' and metadata['actor']['login'] in cfg['allowed_actors'], 'evaluation actor not allowed')
+        started_at = text(metadata.get('run_started_at'), 'run_started_at')
         bundle = prepare_trial(manifest,repo/'.review/evals/cases'/case_id,source['configuration'],int(source['trial']),
-                               Path('out/workspace'),metadata['created_at'])
+                               Path('out/workspace'),started_at)
         write('out/trial.json',bundle)
         with open(os.environ['GITHUB_OUTPUT'],'a') as handle: handle.write('mode='+selected['mode']+'\n')
         return {'status':'prepared'}
