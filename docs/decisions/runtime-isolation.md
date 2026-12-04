@@ -35,6 +35,14 @@ Ubuntu 24.04의 전용 계정에서 Codex 0.169.0과 배포판의 bubblewrap 프
 
 같은 결함 커밋으로 비공개 샘플에 초안 PR을 열자 `pull_request_target` 이벤트가 `entry` 작업을 시작했다. 게시용 App을 설정하지 않은 환경에서 토큰 발급이 `appId option is required`로 실패했고, 후속 작업 76개는 건너뛰었다. 별도로 기본 브랜치 보호 API를 조회했을 때 GitHub는 현재 플랜에서 HTTP 403을 반환했다. PR에서 worker 호출과 필수 검사에 의한 머지 차단은 미검증 상태다.
 
+### 비공개 PR 후속 확인 (2026-12-04)
+
+비공개 샘플의 PR은 11월 25일에 연 초안 1개이며, 저장소 전체 Actions 이력도 그날의 실행 1회뿐이었다. 77개 작업 중 `entry`가 App ID 누락으로 실패했고 나머지 76개는 생략됐다. 기본 브랜치의 설정에는 `check_publisher_app_id`가 없었다. 실행 모드는 `self_hosted`, 리뷰 정책은 `observe`, 자동 수정은 꺼져 있었고 진입·모델 격리 상태는 모두 `needs_verification`이었다.
+
+GitHub의 기본 브랜치 조회 결과는 `protected: false`였다. 저장소의 rulesets 조회는 현재 비공개 저장소에서 이 기능을 사용하려면 GitHub Pro가 필요하다는 403을 반환했다. 브랜치 보호 상세 조회는 연결된 GitHub App의 권한 부족으로 403을 반환했다. 보호 환경의 승인자 지정 가능 여부는 이번 조회에서 확인하지 못했다.
+
+PR 검증을 재개하려면 브랜치 보호를 지원하는 비공개 저장소에서 프로젝트와 게시 환경의 App ID를 맞추고, 보호된 런타임 환경의 SSH 연결과 격리를 검증해야 한다. 정상 PR의 역할별 결과와 검사 게시 App, 버그 수정 커밋과 같은 SHA의 CI·재리뷰, 실패한 필수 검사의 머지 차단은 아직 미검증이다. [게시 App과 필수 검사 설정](../setup-publisher.md) · [이슈 #7](https://github.com/NyongCho/code-review-guide/issues/7)
+
 ## 운영 활성화 증거
 
 격리 보고서는 `status`, `policy_digest`(전용 config.toml의 SHA-256), `codex_version`, `mode`, `runner`, `checks`를 기록한다. `checks`는 secret_read_denied / network_denied / instructions_inert / privilege_escalation_denied 각각의 실제 검사 결과다. 단순 파일 수정으로 true를 채우는 절차는 운영 검증이 아니다. 실제 도구 권한으로 읽기·네트워크·권한 상승·시작 지침을 검사하고 원본 증거를 연결한다.
