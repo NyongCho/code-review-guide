@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from .contracts import ValidationError, validate_config
-from .install import apply_install, plan_install
+from .install import apply_install, plan_install, read_utf8
 from .codex import build_request, normalize_action, normalize_result, run_codex
 from .lifecycle import advance
 
@@ -63,9 +63,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command in {"case", "eval"}:
             result = execute(args)
         elif args.command == "validate":
-            result = validate_config(json.loads(args.config.read_text()))
+            result = validate_config(json.loads(read_utf8(args.config)))
         elif args.command == "install":
-            proposal = plan_install(args.target, args.bundle, json.loads(args.config.read_text()))
+            proposal = plan_install(args.target, args.bundle, json.loads(read_utf8(args.config)))
             result = apply_install(args.target, proposal) if args.apply else proposal
         elif args.command in {"request", "run-codex"}:
             cfg, run = json.loads(args.config.read_text()), json.loads(args.run.read_text())
@@ -91,7 +91,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "ci":
             from .pipeline import ci_main
             result = ci_main(args.operation, args.name, args.destination)
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        # An install proposal redirected through a legacy code page must still be valid JSON in UTF-8.
+        escape_unicode = args.command in {"validate", "install"} and (sys.stdout.encoding or "utf-8").lower() != "utf-8"
+        print(json.dumps(result, ensure_ascii=escape_unicode, indent=2))
         return 0
     except (ValidationError, OSError, json.JSONDecodeError) as exc:
         print(f"reviewctl: {exc}", file=sys.stderr)
