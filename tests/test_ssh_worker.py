@@ -1,6 +1,9 @@
 import copy
+import fcntl
 import io
 import json
+import signal
+import socket
 import subprocess
 import time
 import os
@@ -8,6 +11,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from textwrap import dedent
 from runtime.review_guide.ssh_worker import pack_request, serve_request, run_remote
 from runtime.review_guide.contracts import ValidationError
 from tests import test_codex
@@ -72,6 +76,68 @@ class SSHWorkerTests(unittest.TestCase):
             (active/'operator-evidence').write_text('keep')
             with self.assertRaises(ValidationError):serve_request(pack_request(run,cfg,workspace),server,lambda *a:output())
             self.assertEqual((active/'operator-evidence').read_text(),'keep')
+
+    def test_killed_worker_preserves_input_until_locked_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener:
+            root = Path(tmp)
+            workspace, cfg, run, server = self.fixture(root)
+            gate = str(root / 'model.sock')
+            listener.bind(gate)
+            listener.listen(1)
+            listener.settimeout(10)
+            model = root / 'codex'
+            model.write_text(FAKE_CODEX_HEADER + dedent(f"""\
+                import socket
+                from pathlib import Path
+                if Path('hold-model').exists():
+                    gate = socket.socket(socket.AF_UNIX)
+                    gate.settimeout(30)
+                    gate.connect({gate!r})
+                    gate.recv(1)
+                    sys.exit(0)
+                print({test_codex.events()!r})
+            """))
+            model.chmod(0o755)
+            config = root / 'server.json'
+            config.write_text(json.dumps(server | {'codex_executable': str(model)}))
+            serve = ['python3', str(ROOT / 'runtime/reviewctl.py'), 'serve', '--server-config', str(config)]
+            fresh = pack_request(run | {'pr': 2}, cfg, workspace)
+            (workspace / 'hold-model').touch()
+            work = Path(server['work_root'])
+            active = work / 'active-input'
+            first = root / 'first.zip'
+            first.write_bytes(pack_request(run, cfg, workspace))
+
+            with first.open('rb') as payload, subprocess.Popen(serve, stdin=payload) as worker:
+                try:
+                    connection, _ = listener.accept()  # The model started inside the locked workspace.
+                    with connection, (work / 'worker.lock').open('a') as operator:
+                        connection.settimeout(5)
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(operator, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        worker.kill()
+                        self.assertEqual(worker.wait(timeout=5), -signal.SIGKILL)
+                        original = (active / 'request.json').read_bytes()
+                        rejected = subprocess.run(serve, input=fresh, capture_output=True, timeout=10)
+                        self.assertEqual(rejected.returncode, 2, rejected.stderr)
+                        self.assertIn(b'stale worker input', rejected.stderr)
+                        self.assertEqual((active / 'request.json').read_bytes(), original)
+
+                        fcntl.flock(operator, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        self.assertTrue(os.path.samestat(os.fstat(operator.fileno()), (work / 'worker.lock').stat()))
+                        # SIGKILL can leave a separate model session alive. Stop our fixture before moving its cwd.
+                        connection.sendall(b'x')
+                        self.assertEqual(connection.recv(1), b'')
+                        active.rename(work / 'quarantined-input')
+                finally:
+                    if worker.poll() is None:
+                        worker.kill()
+
+            recovered = subprocess.run(serve, input=fresh, capture_output=True, timeout=10)
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
+            self.assertEqual(json.loads(recovered.stdout)['status'], 'verified')
+            self.assertFalse(active.exists())
+            self.assertEqual(json.loads((work / 'quarantined-input/request.json').read_bytes())['run']['pr'], 1)
 
     def test_run_identity_cannot_disagree_with_selected_model(self):
         with tempfile.TemporaryDirectory() as tmp:

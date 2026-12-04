@@ -57,6 +57,36 @@ GitHub Environment `review-runtime`의 배포 branch는 **main만** 허용한다
 
 ## 재시작과 청소
 
-상주 worker 재시작 명령은 없다. 다음 SSH 요청이 새 프로세스를 시작한다. `work/worker.lock`은 동시 요청을 직렬화하며 기다리는 시간도 run deadline에 포함된다. 정상 종료·예외·연결 중단 시 만든 input을 제거한다. 강제 종료나 전원 장애로 `active-input`이 남으면 다음 요청은 실행을 거절한다.
+다음 SSH 요청은 새 `reviewctl serve` 프로세스를 시작한다. 요청은 `work_root/worker.lock`을 기다리며 그 시간도 run deadline에 포함된다. worker가 정상 종료하거나 처리 가능한 종료 신호를 받으면 사용한 입력을 정리한다. 클라이언트에서 SSH가 끊겨도 서버 작업은 계속될 수 있다. SIGKILL이나 재부팅 뒤 `active-input`이 남아 있으면 다음 요청은 실행을 거절한다.
 
-운영자가 실행 중인 worker/Codex가 없는지 확인한 뒤 잔여 입력을 조사하고 제거한다. 잠금 파일을 삭제해서 실행 중인 작업을 우회하지 않는다. raw stdout/stderr는 Actions 로그에 출력하지 않으며 실패는 정규화된 상태로 남긴다.
+실제 서버 인수에서는 승인된 점검 시간에 SSH 연결 중단과 서버 재부팅을 각각 시험한다. 중단 직전 요청 ID와 시각을 적고, 재부팅 시험에서는 전후의 `/proc/sys/kernel/random/boot_id`도 기록한다. 각 시험 뒤에는 다음 절차로 복구를 확인한다.
+
+1. 서버에서 별도 관리자 Bash 셸을 열고 전용 계정 이름과 `server.json`의 `work_root`를 확인한다. 아래 명령은 로컬 Linux 파일시스템에서 worker와 같은 파일에 비차단 배타 잠금을 건다. 잠금 획득에 실패하면 이 셸에서 나와 실행 중인 요청을 확인한다. 잠금 파일은 삭제하거나 교체하지 않는다.
+
+   ```bash
+   worker_user=review-worker
+   work=$(python3 -c 'import json; print(json.load(open("/etc/review-guide/server.json"))["work_root"])') || exit 1
+   exec 9<"$work/worker.lock" || exit 1
+   flock -n -x 9 || { echo 'worker.lock 사용 중 또는 잠금 실패'; exit 1; }
+   ps -u "$worker_user" -o pid,ppid,pgid,sid,stat,comm --forest
+   if [[ -e "$work/active-input" || -L "$work/active-input" ]]; then
+       stat -- "$work/active-input"
+   fi
+   ```
+
+2. 같은 셸에서 worker, Codex, code-mode-host와 이들이 시작한 자식 프로세스를 확인한다. 부모가 종료된 모델은 다른 세션에 남을 수 있으므로 전용 계정의 전체 프로세스를 본다. 실행 중인 작업의 소유·종료 여부가 불분명하면 입력을 그대로 두고 셸을 종료한다. 잔여 입력을 조사할 때는 서버 안에서 요청을 식별하고 raw 입력과 stdout/stderr를 Actions 로그에 복사하지 않는다.
+
+3. 관련 프로세스가 모두 끝났고 남은 디렉터리가 해당 요청의 입력임을 확인했으면, 잠금을 잡은 채 같은 파일시스템의 비공개 디렉터리로 격리한다. `active-input`이 없으면 잠금 해제만 진행한다. 예상 밖의 파일이나 심볼릭 링크가 있으면 별도로 조사한다.
+
+   ```bash
+   if [[ -d "$work/active-input" && ! -L "$work/active-input" ]]; then
+       recovery=$(mktemp -d -- "$work/recovery.XXXXXXXX") || exit 1
+       mv -T -- "$work/active-input" "$recovery/active-input" || exit 1
+   elif [[ -e "$work/active-input" || -L "$work/active-input" ]]; then
+       echo 'active-input 형식 확인 필요'
+       exit 1
+   fi
+   exec 9>&-
+   ```
+
+4. 현재 입력·새 deadline으로 승인된 테스트 요청 하나를 기존 제한 SSH 키와 고정 host key로 보낸다. 정규화된 응답이 그 요청의 예상 상태와 일치하는지 확인한다. 요청 종료 후 1단계로 잠금을 다시 획득해 해당 프로세스와 `active-input`이 정리됐는지 확인하고 셸을 종료한다. 두 시험 각각의 요청 ID, 상태, 잔여 프로세스·입력, 격리 여부, 후속 요청 결과를 기록한다.
