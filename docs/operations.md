@@ -11,6 +11,18 @@
 
 AI 관찰 모드의 neutral은 리뷰 성공을 뜻하지 않는다. 댓글에 `incomplete`/`failed`가 있으면 실행 문제다. CI 성공은 같은 head의 컨테이너 검사 결과로만 게시한다. 사람 확인은 위험도에 따라 별도로 판정한다. 1인 프로젝트는 한 명의 확인이며 독립된 두 사람의 승인이 아니다.
 
+## 새 회귀 테스트를 요청하는 방법
+
+PR head 커밋 메시지에 아래 한 줄을 넣으면 자동 수정 뒤에도 최종 리뷰가 해당 테스트를 확인한다.
+
+```text
+Required-Regression-Test: tests/test_signed_credit.py
+```
+
+자동 판정은 `tests/test_이름.py` 한 개를 지원한다. 이름에는 영문, 숫자, 밑줄을 쓴다. `Please add a regression test for …`, `Add a new regression test in tests/test_signed_credit.py`, 샘플 #22의 `A new unittest module tests/test_signed_credit.py must exercise …` 같은 명시적 요청을 인식한다. 경로나 요청이 여러 개로 해석될 때는 사람이 새 테스트의 위치와 적용 범위를 확인한다. 다른 표현을 사용할 때는 위 한 줄을 함께 적는다.
+
+실행기는 PR base에 없던 파일이 현재 Git 스냅샷과 일치하는지 확인한다. 보호된 프로젝트 설정의 `python3 -m unittest discover` 또는 `python3 -m unittest discover -s tests`가 컨테이너에서 실행될 때, 새 모듈에 정의된 테스트의 성공을 같은 SHA에 기록한다. 테스트가 기대한 동작을 검증하는지는 원래 요청과 함께 재리뷰한다. 경로·실행 근거가 부족하거나 `It must fail before the fix and pass afterwards.`처럼 수정 전 실패까지 명시적으로 요구하면 CI 결과는 보존하고 리뷰를 `needs_human`으로 끝낸다. 수정 전 실패 근거는 원래 PR 코드에 새 테스트를 적용해 별도로 확인한다.
+
 ## 사람 확인과 AI 차단 전환
 
 댓글의 `human_binding`은 확인할 repo/base/head/input/policy 범위다. 내용을 검토한 다음 **Approve scoped review decision** workflow를 trusted branch에서 실행하고 binding에 해당 JSON을 넣는다. 이후 같은 입력으로 리뷰를 다시 실행한다. 원본 dispatch의 actor/triggering_actor가 사람이고 현재 write/maintain/admin 권한이 있으며 protected workflow의 성공한 binding job과 일치해야 효력이 있다. 댓글을 고치거나 worker JSON에 `approved`를 넣어서는 승인되지 않는다.

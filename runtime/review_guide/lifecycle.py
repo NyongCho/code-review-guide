@@ -5,6 +5,7 @@ from datetime import datetime
 
 from .contracts import EMPTY_FINDINGS_ERROR, Json, ValidationError, digest, hex_digest, require, validate_config, validate_output, validate_run
 from .policy import automatic_path_error, classify_risk
+from .regression import requested_regression_test
 
 MODEL_FIELDS = {"status", "findings", "summary", "risk", "patch", "edits", "dispositions"}
 
@@ -21,6 +22,25 @@ def initial_state(run: Json, config: Json) -> Json:
 def _finish(state: Json, status: str, reason: str) -> Json:
     state.update(status=status, reason=reason, terminal=True, phase="done", next_role=None)
     return state
+
+
+def _complete_review(state: Json) -> Json:
+    requirement = requested_regression_test(state)
+    if requirement:
+        tests = next((entry for entry in reversed(state["evidence"])
+                      if isinstance(entry, dict) and entry.get("kind") == "tests" and entry.get("head_sha") == state["head_sha"]), {})
+        proof = tests.get("regression_test") or {}
+        reasons = []
+        if proof.get("head_sha") != state["head_sha"] or proof.get("path") != requirement.path:
+            reasons.append("missing current-head evidence")
+        elif requirement.path is None or proof.get("passed") is not True:
+            reasons.append(proof.get("reason") or "identify the new test and confirm its execution")
+        if requirement.requires_pre_fix_failure:
+            reasons.append("confirm the test failed on the pre-fix implementation")
+        if reasons:
+            label = "required new regression test" + (" " + requirement.path if requirement.path else "")
+            return _finish(state, "needs_human", label + ": " + ". ".join(reasons))
+    return _finish(state, "verified", "current head reviewed and tested")
 
 
 def _next(state: Json, role: str) -> Json:
@@ -77,12 +97,15 @@ def advance(state: Json, event: Json, config: Json) -> Json:
     if kind == "tests_result":
         require(type(event.get("passed")) is bool, "test pass boolean required")
         result.update(ci_status="passed" if event["passed"] else "failed", tested_head=result["head_sha"])
-        result["evidence"].append({"kind": "tests", "head_sha": result["head_sha"], "passed": event["passed"]})
+        evidence = {"kind": "tests", "head_sha": result["head_sha"], "passed": event["passed"]}
+        if isinstance(event.get("regression_test"), dict):
+            evidence["regression_test"] = event["regression_test"]
+        result["evidence"].append(evidence)
         if not event["passed"]:
             return _finish(result, "needs_human", "deterministic checks failed")
         if result["phase"] == "tests":
             if result["reviewed_head"] == result["head_sha"] and not result["open_findings"]:
-                return _finish(result, "verified", "current head reviewed and tested")
+                return _complete_review(result)
             result["candidates"] = {}
             return _budget(_next(result, "bugs"), cfg)
         return result
@@ -165,7 +188,7 @@ def advance(state: Json, event: Json, config: Json) -> Json:
     result.update(open_findings=model["findings"], findings=model["findings"], reviewed_head=result["head_sha"])
     if not model["findings"]:
         if result["tested_head"] == result["head_sha"] and result["ci_status"] == "passed":
-            return _finish(result, "verified", "current head reviewed and tested")
+            return _complete_review(result)
         return _next(result, "tests")
     if not cfg["auto_fix"]:
         return _finish(result, "findings", "verified findings require resolution")

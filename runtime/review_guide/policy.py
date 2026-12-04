@@ -127,17 +127,21 @@ def check_patch(patch: str, run: Json, config: Json,
     return {"status": "verified", "reason": "verified finding within automatic scope", "paths": paths}
 
 
+def is_test_path(path: str) -> bool:
+    parts = path.split("/")
+    test_directory = any(part in {"test", "tests", "__tests__", "spec", "specs"} for part in parts[:-1])
+    test_filename = matches(parts[-1], ["test*.py", "*_test.*", "*.test.*", "*.spec.*", "*Test.java", "*Tests.java"])
+    return test_directory or test_filename
+
+
 def automatic_path_error(path: str, is_new: bool, run: Json, cfg: Json) -> str | None:
     if not cfg["auto_fix"] or not matches(path, cfg["fix_allowed"]):
         return "path is outside automatic fix scope"
     if matches(path, SENSITIVE + cfg["sensitive_paths"]):
         return "sensitive path"
-    parts = path.split("/")
-    test_directory = any(part in {"test", "tests", "__tests__", "spec", "specs"} for part in parts[:-1])
-    test_filename = matches(parts[-1], ["test*.py", "*_test.*", "*.test.*", "*.spec.*", "*Test.java", "*Tests.java"])
-    if not is_new and (test_directory or test_filename):
+    if not is_new and is_test_path(path):
         return "existing verification changed"
-    if is_new and "tests" in parts[:-1]:
+    if is_new and "tests" in path.split("/")[:-1]:
         return None
     if path not in run.get("fix_paths", []):
         return "path is unrelated to verified findings"

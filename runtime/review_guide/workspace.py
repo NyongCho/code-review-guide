@@ -52,8 +52,9 @@ def prepare_workspace(repo: Path, base: str, head: str, dest: Path, excluded: li
         selected[key] = data
         if _inert(path):
             inert[path] = key
-    trusted = {}
+    trusted, base_paths = {}, set()
     for mode, kind, oid, path in _entries(repo, base):
+        base_paths.add(path)
         if path in {"REVIEW.md", ".review/config.json"} or path.startswith((".review/prompts/", ".review/schemas/")):
             require(mode in {"100644", "100755"} and kind == "blob", "unsafe trusted policy file")
             trusted[path] = _git(repo, "cat-file", "blob", oid)
@@ -69,7 +70,9 @@ def prepare_workspace(repo: Path, base: str, head: str, dest: Path, excluded: li
         path.write_bytes(data)
     dest.mkdir(exist_ok=True)
     (dest / "change.diff").write_bytes(diff)
+    source_paths = {key.removeprefix("source/") for key in selected if key.startswith("source/")}
     manifest = {"base_sha": base, "head_sha": head, "inert_files": inert,
+                "added_paths": sorted(source_paths - base_paths),
                 "changed_paths": [p.decode() for p in _git(repo, "diff", "--name-only", "-z", base, head).split(b"\x00") if p],
                 "files": {name: hashlib.sha256(data).hexdigest() for name, data in selected.items()},
                 "rules": {name: hashlib.sha256(data).hexdigest() for name, data in trusted.items()},
