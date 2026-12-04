@@ -37,17 +37,24 @@ def safe_target(root: Path, relative: str) -> Path:
     return path
 
 
+def read_utf8(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValidationError(f"{path}: expected UTF-8 text") from exc
+
+
 def _read(path: Path) -> str | None:
-    return path.read_text() if path.exists() else None
+    return read_utf8(path) if path.exists() else None
 
 
 def _merge(local: str, base: str, incoming: str) -> str | None:
     with tempfile.TemporaryDirectory(prefix="review-merge-") as tmp:
         paths = [Path(tmp) / name for name in ("local", "base", "incoming")]
         for path, content in zip(paths, (local, base, incoming)):
-            path.write_text(content)
+            path.write_text(content, encoding="utf-8")
         result = subprocess.run(["git", "merge-file", "-p", *map(str, paths)],
-                                capture_output=True, text=True, check=False)
+                                capture_output=True, encoding="utf-8", check=False)
         require(result.returncode >= 0, "merge process terminated")
         return result.stdout if result.returncode == 0 else None
 
@@ -64,10 +71,10 @@ def _bundle_files(bundle: Path) -> dict[str, str]:
             require(not path.is_symlink(), "bundle symlinks are unsupported")
             if path.is_file():
                 rel = "/".join(part for part in (prefix, path.relative_to(source).as_posix()) if part)
-                files[rel] = path.read_text()
+                files[rel] = read_utf8(path)
     skill = bundle / "skills/review-maintain/SKILL.md"
     if skill.is_file():
-        files[".agents/skills/review-maintain/SKILL.md"] = skill.read_text()
+        files[".agents/skills/review-maintain/SKILL.md"] = read_utf8(skill)
     return files
 
 
@@ -112,6 +119,8 @@ def plan_install(target: Path, bundle: Path, config: Json) -> Json:
             merged = None
         if merged is None:
             conflicts.append(relative)
+            proposal_path = ".review/proposals/" + relative
+            expected[proposal_path] = _read(safe_target(target, proposal_path))
         elif merged != local:
             writes[relative] = merged
     new_manifest = {"schema_version": 1, "template_version": __version__,
@@ -127,7 +136,7 @@ def _atomic_write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".review-write-", dir=path.parent)
     try:
-        with os.fdopen(fd, "w") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(content)
         os.replace(temporary, path)
     finally:
