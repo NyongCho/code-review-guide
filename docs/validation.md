@@ -21,7 +21,7 @@
 | 전용 게시 App | 합성 원격 통과 | 키 재등록 후 인증·토큰 폐기·진행 중 검사·최종 CI/사람/AI 검사·댓글 게시 성공. 위조 성공 검사와 실제 사람 확인 실패를 구분하여 머지 거절 |
 | API 실제 모델 호출 | 제한적 실제 통과 | Codex0.169.0/gpt-6-luna/low, 고정 prompt 응답 검증. 입력10057·출력15 토큰 관측, 보수적 표준 요금 추정 약US$0.0013. 전체 예산US$5; 공급자 hard limit은 미확인. 리뷰 품질 검증과 구분 |
 | 정상/버그 실제 PR | 공개 API 정상 리뷰·버그 검출·자동 수정 확인 | 2026-11-18 #12에서 정상 변경을 확인했다. 2026-11-23 #22에서 소스만 게시한 `ed9270f`는 요청한 새 회귀 테스트 없이 `verified`였다. 경로와 기대값을 지정한 다음 실행은 소스와 새 테스트를 `f3ffc18`에 자동 게시하고 같은 SHA의 CI와 버그·보안·최종 재리뷰를 통과했다. 사람 검사는 실패했고 PR은 미병합이다. [소스만 게시한 실행][api-source] · [소스와 테스트를 게시한 실행][api-fix] · [테스트 누락 이슈 #6][regression] |
-| 민감 PR 사람 승인 | 두 모드 모두 미검증 | 민감 경로 변경에서 승인 전 머지 차단, 같은 입력의 승인 후 성공, 새 커밋의 재차단을 확인할 필요가 있다. [민감 PR 검증 #9][sensitive-pr] |
+| 민감 PR 사람 승인 | 공개 API 일부 확인 | 샘플 #23에서는 CI가 통과한 두 커밋에서 사람 검사가 각각 승인 전 실패하고 승인 후 성공했다. 승인 전 실제 머지 요청의 응답과 비공개 모드 검증은 남아 있다. [공개 샘플 #23][approval-pr] · [민감 PR 검증 #9][sensitive-pr] |
 | 실제 반복 평가·사람 정답 | 두 모드 모두 미검증 | 사람이 확정한 문제집으로 기존·후보 모델을 원격 반복 평가하고 중요 퇴행 시 교체 보류를 확인하는 작업이 남아 있다. [원격 평가 #10][evaluation] |
 | 배포·운영 복구 | pending_applicability | 첫 배포 전 기능 차단/롤백/감지 근거를 프로젝트별로 확보 |
 
@@ -49,7 +49,7 @@ python3 scripts/check_workflows.py
 | 2 정상 PR·오탐 | acceptance 모의 통과 | [비공개 PR 미검증 #7][private-pr] | PR12 정상 사례 1건 지적0 |
 | 3 버그 지적·별도 검증 | acceptance 모의 통과 | 2026-11-25 직접 SSH 리뷰에서 결함을 검출하고 회귀 테스트로 재현했다. [서버 기록][ssh-record] | PR13 재실행에서 중복 금액 버그를 검출하고 별도 검증자가 확정 |
 | 4 수정·회귀 검사·재리뷰 | 실제 Git/Python + 모의 모델 통과 | 직접 SSH 재리뷰 지적 0건. [비공개 PR 재리뷰 미검증 #7][private-pr] | 2026-11-23 #22에서 소스만 게시한 실행은 테스트 누락을 놓쳤다. 다음 실행은 소스와 새 테스트를 자동 게시했다. 새 테스트는 원본에서 실패했고 수정 SHA의 CI와 세 역할 재리뷰는 통과했다. [소스만 게시한 실행][api-source] · [소스와 테스트를 게시한 실행][api-fix] |
-| 5 민감 변경 사람 확인 | policy/lifecycle 테스트 통과 | [미검증 #9][sensitive-pr] | [미검증 #9][sensitive-pr] |
+| 5 민감 변경 사람 확인 | policy/lifecycle 테스트 통과 | [미검증 #9][sensitive-pr] | 2026-11-18~20 샘플 #23의 새 커밋은 다시 사람 승인이 필요했다. [공개 샘플 #23][approval-pr] · [남은 검증 #9][sensitive-pr] |
 | 6 중복·stale·상한·실패 | lifecycle/GitHub/adapter 테스트 통과 | pending | pending |
 | 7 후보·사람 정답 | 후보와 서명 경계 통과, 실제 정답 미확정 | [미검증 #10][evaluation] | [미검증 #10][evaluation] |
 | 8 동일 문제집·중요 퇴행 보류 | evaluate/eval_runtime 모의 통과 | [미검증 #10][evaluation] | [미검증 #10][evaluation] |
@@ -140,4 +140,5 @@ PR18은 최종 `1b162b0`에 대한 사람 승인과 세 필수 검사를 통과�
 [private-pr]: https://github.com/NyongCho/code-review-guide/issues/7
 [recovery]: https://github.com/NyongCho/code-review-guide/issues/8
 [sensitive-pr]: https://github.com/NyongCho/code-review-guide/issues/9
+[approval-pr]: https://github.com/NyongCho/code-review-guide-sample/pull/23
 [evaluation]: https://github.com/NyongCho/code-review-guide/issues/10
