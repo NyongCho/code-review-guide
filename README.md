@@ -2,7 +2,12 @@
 
 프로젝트에 AI 코드 리뷰 체계를 설치하고, 경험을 규칙·자동 검사·평가 문제집으로 쌓는 공개용 가이드와 도구다. 설치 후에는 프로젝트가 설정과 자료를 소유하며 원본 guide checkout 없이 동작하도록 구성한다.
 
-**현재 범위:** 로컬 구현·모의 인수 검증 완료. 공개 샘플에서 API 격리·실제 정상 PR 리뷰·GitHub 필수 검사와 승인 경계를 확인했다. 자동 수정·민감 변경·문제집 평가와 구독 서버 경로의 실제 인수는 진행 중이다. 준비되지 않은 실행은 기본적으로 차단한다. 세부 증거는 [검증 상태](docs/validation.md)에 있다.
+**검증 상태 (2026-12-04 기준)**
+
+- **공개 API 샘플**에서 격리, 정상 PR 리뷰, 필수 검사와 승인 경계를 확인했다. 2026-11-23 샘플 PR #22에서 소스만 고친 `ed9270f`는 요청한 새 회귀 테스트가 빠져도 `verified`였다. 테스트 경로와 기대값을 명시한 다음 실행은 소스와 새 테스트를 `f3ffc18`에 자동 게시하고 같은 실행에서 그 커밋의 CI와 세 역할 재리뷰를 통과했다. 사람 검사는 실패했고 PR은 병합하지 않았다. [소스만 게시한 실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/45131433430) · [소스와 테스트를 게시한 실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/45132954087) · [테스트 누락 #6](https://github.com/NyongCho/code-review-guide/issues/6) · [완료 조건을 보강한 가이드 수정 (12월 4일)](https://github.com/NyongCho/code-review-guide/pull/16)
+- **구독 서버**에서는 2026-11-25 제한된 SSH 키로 직접 리뷰해 결함을 검출하고 수정 후 재리뷰에서 지적 0건을 확인했다. 같은 변경의 비공개 PR은 게시용 App 설정이 없어 진입 작업에서 중단됐다. PR을 통한 worker 호출과 필수 검사의 머지 차단은 미검증이다. [구독 서버 검증 기록](docs/decisions/runtime-isolation.md#구독-worker의-실제-검증-2026-11-25) · [비공개 PR 인수 #7](https://github.com/NyongCho/code-review-guide/issues/7)
+
+로컬 모의 인수와 실제 실행의 범위는 [검증표](docs/validation.md)에 정리했다. 남은 운영 검증은 [SSH 단절·재부팅 복구 #8](https://github.com/NyongCho/code-review-guide/issues/8), [민감 PR의 승인과 새 커밋 머지 차단 #9](https://github.com/NyongCho/code-review-guide/issues/9), [사람이 확정한 문제집을 사용한 원격 반복 평가 #10](https://github.com/NyongCho/code-review-guide/issues/10)에서 추적한다.
 
 ## 어떤 흐름인가
 

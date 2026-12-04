@@ -1,25 +1,28 @@
 # 검증 상태
 
-2026-11-23 기준. 파일 설치, 로컬 계약 검사, 실제 모델 호출, 운영 인수는 서로 다른 증거다. 이 문서는 실제 수행한 범위를 기록한다.
+2026-12-04 기준. 표의 날짜는 각 검증을 실행한 날이다. 가이드의 후속 수정은 해당 샘플의 실행 결과와 구분해 기록한다.
 
 | 범위 | 결과 | 증거와 한계 |
 | --- | --- | --- |
 | 독립 설치/업데이트 | 로컬 통과 | source bundle 없는 실행, 사용자 규칙 보존, 3-way 충돌 및 실패 롤백 |
 | 상태·정책·GitHub 경계 | 로컬 통과 | stale base/head/의도, 정확한 패치 tree, 중복 게시/커밋 복구, 승인 원본·권한, zip 경로·digest |
-| 유한 PR/평가 DAG | API PR 흐름 원격 통과 | 정상 PR은 미사용 후속 job을 생략했다. #22는 같은 실행에서 자동 수정 후 같은 SHA의 테스트와 세 역할 재리뷰를 완료했다. 평가 DAG의 원격 검증은 남아 있다. |
+| 유한 PR/평가 DAG | API PR 흐름 원격 통과 | 정상 PR은 미사용 후속 job을 생략했다. 2026-11-23 샘플 #22는 같은 실행에서 수정 SHA의 테스트와 세 역할 재리뷰를 완료했다. [#22 실행][api-fix] · [원격 평가 #10][evaluation] |
 | 합성 Python 인수 | 두 mode 모의 통과 | 실제 Git·Python 테스트 + 가짜 모델/GitHub, 설치→버그→수정·회귀 테스트→새 head 재리뷰→사례→교체 보류 |
 | 평가 정답·판정 | 로컬 통과 | 입력 snapshot 검증, 후보만 자동 생성, 별도 운영자 확정, 서명 변조 거절, 고정 분모·중요 누락 보류 |
 | Codex 구독 smoke | 제한적 실제 성공 | 전용 임시 0.169.0/gpt-6-astra 호출만 확인. 전체 리뷰/서버 운영 증거가 아님 |
-| Codex 파일 권한 canary | 제한적 로컬 성공 | 0.169.0에서 파일·네트워크·권한 상승 거절. 전역 AGENTS 로딩 위험을 발견하여 실행 전 거절. 실제 서버는 bubblewrap 부재로 실패 |
-| 제한된 SSH worker | 로컬 통과 / 실제 서버 needs_verification | 서버 소유 경로·allowlist·버전·deadline·zip 거절, forced-command CLI와 가짜 SSH 종단간 검사. 실제 전용 계정·bubblewrap·키 연결 필요 |
+| Codex 파일 권한 canary | 로컬·구독 서버 격리 확인 | 2026-11-16 로컬에서 파일·네트워크·권한 상승 제한을 확인하고 전역 AGENTS 로딩을 차단했다. 당시 서버는 bubblewrap 부재로 실패했다. 2026-11-25 전용 계정에서 bubblewrap으로 허용 입력 읽기와 외부 파일·쓰기·네트워크 차단, 프로세스 권한 및 지침 격리를 확인했다. [구독 서버 검증 기록][ssh-record] |
+| 제한된 SSH worker 계약 | 로컬 통과 | 서버 소유 경로·allowlist·버전·deadline·zip을 검사하고 forced command와 SSH 대역으로 요청·응답을 확인했다. |
+| 제한된 SSH worker | 서버 직접 리뷰 통과 (2026-11-25) | 제한된 키로 중복 금액 누락을 검출했다. 검증자가 추가한 회귀 테스트는 원래 코드에서 실패했고 수정 후 테스트 3개와 직접 재리뷰가 통과했다. [구독 서버 검증 기록][ssh-record] · [SSH 단절·재부팅 복구 미검증 #8][recovery] |
+| 비공개 구독 PR | 진입 작업 중단 (2026-11-25) | 게시용 App 설정이 없어 토큰 발급 단계에서 실패했고 후속 작업 76개가 생략됐다. 별도 브랜치 보호 API 조회는 당시 플랜에서 HTTP 403을 반환했다. PR에서 worker 호출과 필수 검사에 의한 머지 차단은 미검증이다. [구독 서버 검증 기록][ssh-record] · [비공개 PR 인수 #7][private-pr] |
 | GitHub 보호 환경 | 합성 원격 통과 | main dispatch 성공, PR의 기존·신규 workflow 거절. 보호 환경에 실제 API/App key 등록 후 호출·게시 확인 |
-| Branch protection | 공개 샘플 음성 인수 통과 | private는 Pro 요구403. 공개 샘플의 strict·관리자 적용·전용 App 출처 필수 설정. 실패 ci 및 잘못된 App의 같은 이름 성공 검사로 exact-head 머지 시도 시405 거절 |
+| Branch protection | 공개 샘플 음성 인수 통과 | 공개 샘플에서 strict·관리자 적용·전용 App 출처를 필수로 설정했다. 실패 ci 및 잘못된 App의 같은 이름 성공 검사로 exact-head 머지 시도 시405 거절 |
 | API 공식 Action 격리 | 합성 원격 통과 | pinned0.169.0, fake key/no prompt. 파일·쓰기·네트워크·root 승격·시작 지침·외부 프로세스 환경/메모리 canary 통과. 실제 모델·키 호출과 구분 |
 | 설치된 테스트 컨테이너 | 합성 원격 통과 | 실제 `test_command`로 호스트·home·Docker socket·환경변수·네트워크·쓰기·UID·capabilities·메모리·프로세스 제한 확인. 모델 호출 없음 |
 | 전용 게시 App | 합성 원격 통과 | 키 재등록 후 인증·토큰 폐기·진행 중 검사·최종 CI/사람/AI 검사·댓글 게시 성공. 위조 성공 검사와 실제 사람 확인 실패를 구분하여 머지 거절 |
 | API 실제 모델 호출 | 제한적 실제 통과 | Codex0.169.0/gpt-6-luna/low, 고정 prompt 응답 검증. 입력10057·출력15 토큰 관측, 보수적 표준 요금 추정 약US$0.0013. 전체 예산US$5; 공급자 hard limit은 미확인. 리뷰 품질 검증과 구분 |
-| 정상/버그/민감 실제 PR | API 정상·버그 검출·자동 수정 사례 통과 | #12에서 정상 변경을 확인했다. #22는 테스트 파일과 기대값을 명시한 사례에서 소스와 회귀 테스트를 함께 게시했다. 일반적인 요청에서는 테스트 누락도 관측했다. 민감 PR과 구독 경로의 종단 간 검증은 남아 있다. |
-| 실제 반복 평가·사람 정답 | needs_verification | 합성 판정 fixture를 실제 사용자의 정답 승인으로 취급하지 않음 |
+| 정상/버그 실제 PR | 공개 API 정상 리뷰·버그 검출·자동 수정 확인 | 2026-11-18 #12에서 정상 변경을 확인했다. 2026-11-23 #22에서 소스만 게시한 `ed9270f`는 요청한 새 회귀 테스트 없이 `verified`였다. 경로와 기대값을 지정한 다음 실행은 소스와 새 테스트를 `f3ffc18`에 자동 게시하고 같은 SHA의 CI와 버그·보안·최종 재리뷰를 통과했다. 사람 검사는 실패했고 PR은 미병합이다. [소스만 게시한 실행][api-source] · [소스와 테스트를 게시한 실행][api-fix] · [테스트 누락 이슈 #6][regression] |
+| 민감 PR 사람 승인 | 두 모드 모두 미검증 | 민감 경로 변경에서 승인 전 머지 차단, 같은 입력의 승인 후 성공, 새 커밋의 재차단을 확인할 필요가 있다. [민감 PR 검증 #9][sensitive-pr] |
+| 실제 반복 평가·사람 정답 | 두 모드 모두 미검증 | 사람이 확정한 문제집으로 기존·후보 모델을 원격 반복 평가하고 중요 퇴행 시 교체 보류를 확인하는 작업이 남아 있다. [원격 평가 #10][evaluation] |
 | 배포·운영 복구 | pending_applicability | 첫 배포 전 기능 차단/롤백/감지 근거를 프로젝트별로 확보 |
 
 ## 재현 명령
@@ -38,20 +41,20 @@ python3 scripts/check_workflows.py
 
 ## 설계 §10 완료 조건 매핑
 
-아래의 모의 통과는 두 mode를 대상으로 한 로컬 증거다. 실제 모델을 포함하는 인수는 아직 완료되지 않았다.
+아래 표에서 구독 서버 직접 실행은 제한된 SSH 키로 worker에 합성 변경을 전달한 결과다. 비공개 PR에서 실행한 범위는 진입 작업까지다. [구독 서버 검증 기록][ssh-record]
 
 | 조건 | 도구/로컬 증거 | 구독 실제 인수 | API 실제 인수 |
 | --- | --- | --- | --- |
 | 1 설치·사용자 편집 보존 | install 테스트·스킬 행동 검사 통과 | pending | pending |
-| 2 정상 PR·오탐 | acceptance 모의 통과 | pending | PR12 정상 사례 1건 지적0 |
-| 3 버그 지적·별도 검증 | acceptance 모의 통과 | pending | PR13 재실행에서 중복 금액 버그를 검출하고 별도 검증자가 확정 |
-| 4 수정·회귀 검사·재리뷰 | 실제 Git/Python + 모의 모델 통과 | pending | #22에서 소스와 새 테스트를 자동 게시하고 같은 실행에서 수정 SHA의 테스트·재리뷰를 완료했다. 새 테스트는 원본에서 실패하고 수정 후 통과했다. |
-| 5 민감 변경 사람 확인 | policy/lifecycle 테스트 통과 | pending | pending |
+| 2 정상 PR·오탐 | acceptance 모의 통과 | [비공개 PR 미검증 #7][private-pr] | PR12 정상 사례 1건 지적0 |
+| 3 버그 지적·별도 검증 | acceptance 모의 통과 | 2026-11-25 직접 SSH 리뷰에서 결함을 검출하고 회귀 테스트로 재현했다. [서버 기록][ssh-record] | PR13 재실행에서 중복 금액 버그를 검출하고 별도 검증자가 확정 |
+| 4 수정·회귀 검사·재리뷰 | 실제 Git/Python + 모의 모델 통과 | 직접 SSH 재리뷰 지적 0건. [비공개 PR 재리뷰 미검증 #7][private-pr] | 2026-11-23 #22에서 소스만 게시한 실행은 테스트 누락을 놓쳤다. 다음 실행은 소스와 새 테스트를 자동 게시했다. 새 테스트는 원본에서 실패했고 수정 SHA의 CI와 세 역할 재리뷰는 통과했다. [소스만 게시한 실행][api-source] · [소스와 테스트를 게시한 실행][api-fix] |
+| 5 민감 변경 사람 확인 | policy/lifecycle 테스트 통과 | [미검증 #9][sensitive-pr] | [미검증 #9][sensitive-pr] |
 | 6 중복·stale·상한·실패 | lifecycle/GitHub/adapter 테스트 통과 | pending | pending |
-| 7 후보·사람 정답 | 후보와 서명 경계 통과, 실제 정답 미확정 | pending | pending |
-| 8 동일 문제집·중요 퇴행 보류 | evaluate/eval_runtime 모의 통과 | pending | pending |
-| 9 수정 후 명시적 CI | 생성 DAG + acceptance 모의 통과 | pending | pending |
-| 10 설치·운영 안내 | 두 mode와 SSH 예시 작성 | 서버 선행 조건 미충족 | 키·격리·정상 PR 인수 확인 |
+| 7 후보·사람 정답 | 후보와 서명 경계 통과, 실제 정답 미확정 | [미검증 #10][evaluation] | [미검증 #10][evaluation] |
+| 8 동일 문제집·중요 퇴행 보류 | evaluate/eval_runtime 모의 통과 | [미검증 #10][evaluation] | [미검증 #10][evaluation] |
+| 9 수정 후 명시적 CI | 생성 DAG + acceptance 모의 통과 | [비공개 PR 미검증 #7][private-pr] | 2026-11-23 #22에서 자동 게시한 `f3ffc18`의 컨테이너 CI 성공. [실행][api-fix] · [수정 SHA의 검사 결과][api-result] |
+| 10 설치·운영 안내 | 두 mode와 SSH 예시 작성 | 2026-11-25 전용 서버의 직접 SSH 리뷰 통과. [비공개 PR 진입 중단 #7][private-pr] · [단절·재부팅 복구 미검증 #8][recovery] | 키·격리·정상 PR 인수 확인 |
 | 11 계약·개선 자료 보존 | 공통 실행기·3-way 설치 통과 | pending | pending |
 | 12 과금 fallback 금지 | adapter 실패/모드 검사 통과 | pending | pending |
 
@@ -109,9 +112,9 @@ PR18은 최종 `1b162b0`에 대한 사람 승인과 세 필수 검사를 통과�
 
 [PR21 승인 후 실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44251264773/attempts/2)은 세 필수 검사를 통과해 샘플 main에 `1c5cc0d`로 병합됐다. 빈 문맥 줄에 관한 AI 지적은 전체 검증 경로에서 패치가 거절되는 것을 확인하고 [판단 근거](https://github.com/NyongCho/code-review-guide-sample/pull/21#issuecomment-6971551085)를 남겼다.
 
-[PR22 첫 실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44255946955)에서는 #19와 같은 소스와 요구사항으로 시작했다. 실행기는 7줄의 테스트를 6줄로 선언한 첫 응답을 게시 전에 발견해 한 번 재작성을 요청했다. 재작성한 테스트의 줄 수와 검증문은 맞았지만 JSON 패치 문자열의 마지막 줄 종결자가 빠져 Git이 거절했다. 모델 호출은 5회였고, 수정 커밋은 생성되지 않았다. 보관한 응답에 줄 종결자 하나를 추가해 원래 head에서 Git의 문맥·공백 검사를 통과함을 확인했다.
+2026-11-18 [PR22 첫 실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44255946955)에서는 #19와 같은 소스와 요구사항으로 시작했다. 실행기는 7줄의 테스트를 6줄로 선언한 첫 응답을 게시 전에 발견해 한 번 재작성을 요청했다. 재작성한 테스트의 줄 수와 검증문은 맞았지만 JSON 패치 문자열의 마지막 줄 종결자가 빠져 Git이 거절했다. 모델 호출은 5회였고, 수정 커밋은 생성되지 않았다. 보관한 응답에 줄 종결자 하나를 추가해 원래 head에서 Git의 문맥·공백 검사를 통과함을 확인했다.
 
-[PR22 형식 요건을 명시한 실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44257293509)은 소스와 테스트를 그대로 두고 커밋 메시지에 JSON 패치의 마지막 줄바꿈 요건만 추가했다. 이번에는 마지막 줄바꿈을 포함했지만, 새 테스트의 7줄을 6줄로 선언한 채 재작성을 마쳤다. 실행기는 모델 호출 5회 후 `needs_human`으로 종료했고 PR head는 `b950ee8`로 유지됐다. 별도 임시 저장소에서 최종 제안의 헤더 숫자만 6에서 7로 변경하면 전체 테스트 4개가 통과했다. 같은 테스트와 원래 구현의 조합에서는 100과 75의 차이로 실패했다. #22에서 자동 게시 및 새 커밋 재리뷰는 실행되지 않았다.
+같은 날 [PR22 형식 요건을 명시한 실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44257293509)은 소스와 테스트를 그대로 두고 커밋 메시지에 JSON 패치의 마지막 줄바꿈 요건만 추가했다. 이번에는 마지막 줄바꿈을 포함했지만, 새 테스트의 7줄을 6줄로 선언한 채 재작성을 마쳤다. 실행기는 모델 호출 5회 후 `needs_human`으로 종료했고 PR head는 `b950ee8`로 유지됐다. 별도 임시 저장소에서 최종 제안의 헤더 숫자만 6에서 7로 변경하면 전체 테스트 4개가 통과했다. 같은 테스트와 원래 구현의 조합에서는 100과 75의 차이로 실패했다. 이 시도는 게시 전에 끝났다.
 
 #22 커밋 `b950ee8`에 보관된 최종 응답에서 소스와 새 테스트의 내용을 꺼내 파일 단위 제안으로 재생했다. 원래 코드에서는 마지막 검증문이 `100 != 75`로 실패했다. 로컬 Git과 GitHub 응답 대역으로 게시한 커밋에는 테스트 7줄이 모두 들어갔고 전체 테스트 4개가 통과했다. API·자체 서버 수용 테스트는 두 방식 모두 수정 커밋과 같은 SHA의 테스트·재리뷰를 확인한다. 이 수용 테스트의 모델 응답은 고정된 입력이다.
 
@@ -119,10 +122,22 @@ PR18은 최종 `1b162b0`에 대한 사람 승인과 세 필수 검사를 통과�
 
 같은 커밋의 승인 후 재실행에서는 GitHub 러너의 Node 경로가 `24.22.2`에서 `24.22.3`으로 바뀌어 Codex가 샌드박스 안에서 파일을 읽을 수 없었다. 해당 실행의 AI 결과는 `incomplete`였다. 실제 모델 호출 없이 새 경로에서 같은 Codex 바이너리의 SHA-256과 격리 검사 12개를 확인했다. [승인 후 재실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44263408251/attempts/2) · [격리 검사](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44658524025)
 
-샘플 #24는 사람 승인과 세 필수 검사를 통과해 `c00ef93`으로 병합됐다. #22의 `6ceccc0`에서 두 번 실행한 결과, 첫 버그 리뷰가 배정된 러너는 두 번 모두 이전 Node 경로를 사용했다. AI 상태는 `incomplete`였고 수정 커밋은 생기지 않았다. 별도의 무료 검사에서는 두 Node 버전 모두 `/home/runner/review-tools` 아래 같은 Codex 실행 파일로 12개 격리 검사를 통과했다. [PR #24](https://github.com/NyongCho/code-review-guide-sample/pull/24) · [#22 첫 실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44660066709/attempts/1) · [#22 재실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44660066709/attempts/2) · [고정 경로 검증](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44661014632)
+2026-11-20 샘플 #24는 사람 승인과 세 필수 검사를 통과해 `c00ef93`으로 병합됐다. #22의 `6ceccc0`에서 두 번 실행한 결과, 첫 버그 리뷰가 배정된 러너는 두 번 모두 이전 Node 경로를 사용했다. AI 상태는 `incomplete`였고 수정 커밋은 생기지 않았다. 별도의 무료 검사에서는 두 Node 버전 모두 `/home/runner/review-tools` 아래 같은 Codex 실행 파일로 12개 격리 검사를 통과했다. [PR #24](https://github.com/NyongCho/code-review-guide-sample/pull/24) · [#22 첫 실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44660066709/attempts/1) · [#22 재실행](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44660066709/attempts/2) · [고정 경로 검증](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44661014632)
 
 샘플 #25의 승인 대상 `d194563`은 버그·보안·최종 리뷰에서 지적 0건을 기록했다. 필수 검사 세 개를 통과해 `07a5115`로 병합했다. 이 버전부터 샘플의 API 리뷰는 Codex를 고정된 npm 설치 경로에서 실행한다. [PR #25](https://github.com/NyongCho/code-review-guide-sample/pull/25) · [승인 후 검사](https://github.com/NyongCho/code-review-guide-sample/actions/runs/44661410794/attempts/2)
 
-#22에서 `c382a35`의 기존 테스트 3개는 통과했지만, 모델이 음수 금액 누락을 발견하고 검증자가 확인했다. 같은 실행에서 수정 커밋 `ed9270f`를 게시하고 해당 SHA의 테스트와 버그·보안·최종 리뷰를 마쳤다. 실행 상태는 `verified`였다. 수정 커밋에는 소스 한 줄만 포함됐고, 재리뷰도 명시적으로 요청한 새 회귀 테스트가 빠진 점을 놓쳤다. [자동 수정과 재리뷰](https://github.com/NyongCho/code-review-guide-sample/actions/runs/45131433430) · [게시된 커밋](https://github.com/NyongCho/code-review-guide-sample/commit/ed9270f724490d2fcec3a8d3c992734a64546dcc)
+2026-11-23 샘플 #22에서 `c382a35`의 기존 테스트 3개는 통과했지만, 모델이 음수 금액 누락을 발견하고 검증자가 확인했다. 같은 실행에서 수정 커밋 `ed9270f`를 게시하고 해당 SHA의 테스트와 버그·보안·최종 리뷰를 마쳤다. 실행 상태는 `verified`였다. 수정 커밋에는 소스 한 줄만 포함됐고, 재리뷰도 명시적으로 요청한 새 회귀 테스트가 빠진 점을 놓쳤다. [자동 수정과 재리뷰](https://github.com/NyongCho/code-review-guide-sample/actions/runs/45131433430) · [게시된 커밋](https://github.com/NyongCho/code-review-guide-sample/commit/ed9270f724490d2fcec3a8d3c992734a64546dcc)
 
-#22의 다음 검증에서는 같은 소스 트리를 사용하고, 커밋 메시지에 새 파일 `tests/test_signed_credit.py`와 기대값 `total_cents([100, -25]) == 75`를 인수 조건으로 명시했다. 모델이 계산 오류와 테스트 누락을 각각 지적했고 `bfe2959`에서 소스와 테스트를 함께 고친 `f3ffc18`을 자동 게시했다. 같은 실행에서 해당 SHA의 컨테이너 테스트와 버그·보안·최종 리뷰까지 끝났다. 모델 호출은 총 7회였고 최종 상태는 `verified`, 미해결 지적은 0건이었다. 격리 환경에서 새 테스트를 원래 코드에 적용하면 `100 != 75`로 실패했고, 수정 코드에서는 전체 테스트 4개가 통과했다. 샘플 PR은 병합하지 않았다. 사람 승인은 별도 검사로 남아 있다. [#22 실행 기록](https://github.com/NyongCho/code-review-guide-sample/actions/runs/45132954087) · [자동 수정 커밋](https://github.com/NyongCho/code-review-guide-sample/commit/f3ffc1809c720bcc9d84d5c3441859ba0f5bda2f)
+2026-11-23 샘플 #22의 다음 검증에서는 같은 소스 트리를 사용하고, 커밋 메시지에 새 파일 `tests/test_signed_credit.py`와 기대값 `total_cents([100, -25]) == 75`를 인수 조건으로 명시했다. 모델이 계산 오류와 테스트 누락을 각각 지적했고 `bfe2959`에서 소스와 테스트를 함께 고친 `f3ffc18`을 자동 게시했다. 같은 실행에서 해당 SHA의 컨테이너 테스트와 버그·보안·최종 리뷰까지 끝났다. 모델 호출은 총 7회였고 최종 상태는 `verified`, 미해결 지적은 0건이었다. 격리 환경에서 새 테스트를 원래 코드에 적용하면 `100 != 75`로 실패했고, 수정 코드에서는 전체 테스트 4개가 통과했다. 샘플 PR은 병합하지 않았다. 해당 SHA의 사람 검사 결과는 `failure`였다. [수정 SHA의 검사 결과][api-result] · [#22 실행 기록](https://github.com/NyongCho/code-review-guide-sample/actions/runs/45132954087) · [자동 수정 커밋](https://github.com/NyongCho/code-review-guide-sample/commit/f3ffc1809c720bcc9d84d5c3441859ba0f5bda2f)
+
+2026-12-04 가이드에 반영한 후속 수정은 원래 커밋의 명시적 회귀 테스트 요구를 보존한다. 지원하는 Python 테스트의 경우 수정 SHA에 새 파일이 있고 그 모듈의 테스트가 CI에서 통과했다는 근거를 확인한다. 근거가 부족하면 `needs_human`으로 종료한다. 가이드 검증에서는 11월 23일의 두 사례를 재생했다. [테스트 누락 이슈 #6][regression] · [가이드 수정 PR #16](https://github.com/NyongCho/code-review-guide/pull/16)
+
+[api-source]: https://github.com/NyongCho/code-review-guide-sample/actions/runs/45131433430
+[api-fix]: https://github.com/NyongCho/code-review-guide-sample/actions/runs/45132954087
+[api-result]: https://github.com/NyongCho/code-review-guide-sample/pull/22#issuecomment-7094796166
+[ssh-record]: decisions/runtime-isolation.md#구독-worker의-실제-검증-2026-11-25
+[regression]: https://github.com/NyongCho/code-review-guide/issues/6
+[private-pr]: https://github.com/NyongCho/code-review-guide/issues/7
+[recovery]: https://github.com/NyongCho/code-review-guide/issues/8
+[sensitive-pr]: https://github.com/NyongCho/code-review-guide/issues/9
+[evaluation]: https://github.com/NyongCho/code-review-guide/issues/10
